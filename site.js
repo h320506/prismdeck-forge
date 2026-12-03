@@ -1165,6 +1165,7 @@ async function buildPureViewerZip() {
     <link rel="icon" href="data:," />
     <title>${cTitle} · 3D 全息典藏卡</title>
     <link rel="stylesheet" href="./style.css" />
+    <script src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
     <script type="module" src="./app.bundle.js"></script>
   </head>
   <body>
@@ -1177,6 +1178,9 @@ async function buildPureViewerZip() {
       <div class="header-actions">
         <button class="icon-button" id="info" aria-label="作品信息" title="作品信息" disabled>
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+        </button>
+        <button class="icon-button" id="btn-toy-share" aria-label="分享卡牌到B站" title="分享卡牌到B站" style="display: none;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
         </button>
         <button class="icon-button save-button" id="save" aria-label="保存卡片高清图片" title="保存卡片高清图片" disabled>
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -4379,8 +4383,16 @@ async function handleSaveCurrentChanges() {
       customBackName: state.customBackName || "自定义卡背"
     };
 
-    // 1. 存入 localStorage 设为后续进站的默认配置
-    localStorage.setItem("holo_card_custom_default_settings", JSON.stringify(currentSettings));
+    // 1. 存入 localStorage 与 B站 Toy 云存储设为后续进站的默认配置
+    const settingsJson = JSON.stringify(currentSettings);
+    localStorage.setItem("holo_card_custom_default_settings", settingsJson);
+    if (window.toy && typeof window.toy.isSupport === "function" && settingsJson.length <= 1000) {
+      window.toy.isSupport("setCloudStorage").then((ok) => {
+        if (ok && typeof window.toy.setCloudStorage === "function") {
+          window.toy.setCloudStorage({ prismdeck_settings: settingsJson }).catch(() => {});
+        }
+      }).catch(() => {});
+    }
 
     // 2. 仅当当前正在编辑牌库中的某张指定卡牌时，更新该特定卡牌，坚决杜绝误伤或串改其他卡牌
     try {
@@ -4775,6 +4787,24 @@ async function initApp() {
       } else {
         const origSave = $("save");
         if (origSave) origSave.click();
+      }
+    };
+  }
+
+  const shareToyBtn = $("btn-share-toy-picture");
+  if (shareToyBtn) {
+    if (window.toy && typeof window.toy.isSupport === "function") {
+      Promise.all([
+        window.toy.isSupport("sharePicture").catch(() => false),
+        window.toy.isSupport("share").catch(() => false)
+      ]).then(([canPic, canLink]) => {
+        if (canPic || canLink) shareToyBtn.style.display = "flex";
+      });
+    }
+    shareToyBtn.onclick = async () => {
+      if (window.__holo && typeof window.__holo.shareCardToBili === "function") {
+        const ok = await window.__holo.shareCardToBili();
+        if (!ok && typeof window.__holo.saveCard === "function") window.__holo.saveCard();
       }
     };
   }

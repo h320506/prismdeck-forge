@@ -439,6 +439,20 @@ function notice(message) {
 }
 async function init() {
   refreshIcons();
+  if (window.toy && typeof window.toy.isSupport === "function") {
+    window.toy.isSupport("setContainerMode").then((ok) => {
+      if (ok && typeof window.toy.setContainerMode === "function") {
+        window.toy.setContainerMode({ orientation: "portrait" }).catch(() => {});
+      }
+    }).catch(() => {});
+    window.toy.isSupport("onContainerChange").then((ok) => {
+      if (ok && typeof window.toy.onContainerChange === "function") {
+        window.toy.onContainerChange(() => {
+          setTimeout(() => { try { resize(); } catch (e) {} }, 60);
+        });
+      }
+    }).catch(() => {});
+  }
   const response = await fetch("./card-config.json");
   if (!response.ok) throw Error("作品配置未找到");
   config = await response.json();
@@ -717,6 +731,8 @@ async function init() {
     reset,
     flip,
     saveCard,
+    captureCardDataUrl,
+    shareCardToBili,
     updateFxTransform,
     fxMesh,
     recordGifFrames,
@@ -1246,6 +1262,18 @@ function setupControls() {
     };
   }
   if ($("save")) $("save").onclick = saveCard;
+  const toyShareBtn = $("btn-toy-share");
+  if (toyShareBtn) {
+    if (window.toy && typeof window.toy.isSupport === "function") {
+      Promise.all([
+        window.toy.isSupport("sharePicture").catch(() => false),
+        window.toy.isSupport("share").catch(() => false)
+      ]).then(([canPic, canLink]) => {
+        if (canPic || canLink) toyShareBtn.style.display = "inline-grid";
+      });
+    }
+    toyShareBtn.onclick = () => shareCardToBili();
+  }
 
   const gyroBtn = $("btn-gyro-toggle");
   if (gyroBtn) {
@@ -1291,46 +1319,97 @@ function setupControls() {
     } catch (e) {}
   });
 }
-function saveCard() {
+function captureCardDataUrl(mimeType = "image/png", quality = 0.92, width = 1400, height = 1800) {
+  const originalSize = new THREE.Vector2();
+  renderer.getSize(originalSize);
+  const originalRatio = renderer.getPixelRatio();
+  const bounds = {
+    left: camera.left,
+    right: camera.right,
+    top: camera.top,
+    bottom: camera.bottom,
+  };
+  renderer.setPixelRatio(1);
+  renderer.setSize(width, height, false);
+  const captureHeight = config.sourceMode === "relief" ? 6.4 : 5.4;
+  camera.left = -captureHeight * width / height;
+  camera.right = captureHeight * width / height;
+  camera.top = captureHeight;
+  camera.bottom = -captureHeight;
+  camera.updateProjectionMatrix();
   try {
-    const originalSize = new THREE.Vector2();
-    renderer.getSize(originalSize);
-    const originalRatio = renderer.getPixelRatio();
-    const bounds = {
-      left: camera.left,
-      right: camera.right,
-      top: camera.top,
-      bottom: camera.bottom,
-    };
-    renderer.setPixelRatio(1);
-    renderer.setSize(1400, 1800, false);
-    const captureHeight = config.sourceMode === "relief" ? 6.4 : 5.4;
-    camera.left = -captureHeight*1400/1800;
-    camera.right = captureHeight*1400/1800;
-    camera.top = captureHeight;
-    camera.bottom = -captureHeight;
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL(mimeType, quality);
+  } finally {
+    Object.assign(camera, bounds);
     camera.updateProjectionMatrix();
-    try {
-      renderer.render(scene, camera);
-      const link = document.createElement("a");
-      link.download =
-        (config.title || "art-card") +
-        "-" +
-        (flipped ? "back" : "front") +
-        ".png";
-      link.href = renderer.domElement.toDataURL("image/png");
-      link.click();
-      notice("卡片图片已保存");
-    } finally {
-      Object.assign(camera, bounds);
-      camera.updateProjectionMatrix();
-      renderer.setPixelRatio(originalRatio);
-      renderer.setSize(originalSize.x, originalSize.y, false);
-      renderer.render(scene, camera);
+    renderer.setPixelRatio(originalRatio);
+    renderer.setSize(originalSize.x, originalSize.y, false);
+    renderer.render(scene, camera);
+  }
+}
+
+async function saveCard() {
+  try {
+    let pngDataUrl = captureCardDataUrl("image/png", 0.92, 1400, 1800);
+    if (window.toy && typeof window.toy.isSupport === "function") {
+      try {
+        const supported = await window.toy.isSupport("saveImageToAlbum");
+        if (supported && typeof window.toy.saveImageToAlbum === "function") {
+          let payloadUrl = pngDataUrl;
+          if (payloadUrl.length > 1800000) {
+            payloadUrl = captureCardDataUrl("image/jpeg", 0.9, 1200, 1542);
+          }
+          await window.toy.saveImageToAlbum({
+            base64Data: payloadUrl,
+            hintMsg: "需要相册权限来保存 3D 全息典藏卡牌高清图片"
+          });
+          notice("卡片图片已保存到相册");
+          return;
+        }
+      } catch (toyErr) {
+        console.warn("Toy saveImageToAlbum fallback to standard download:", toyErr);
+      }
     }
+    const link = document.createElement("a");
+    link.download =
+      (config.title || "art-card") +
+      "-" +
+      (flipped ? "back" : "front") +
+      ".png";
+    link.href = pngDataUrl;
+    link.click();
+    notice("卡片图片已保存");
   } catch (error) {
     console.error(error);
     notice("图片未能保存，请重试");
+  }
+}
+
+async function shareCardToBili() {
+  try {
+    if (window.toy && typeof window.toy.isSupport === "function") {
+      const canSharePic = await window.toy.isSupport("sharePicture").catch(() => false);
+      if (canSharePic && typeof window.toy.sharePicture === "function") {
+        let imgData = captureCardDataUrl("image/jpeg", 0.88, 1080, 1388);
+        if (imgData.length > 1800000) {
+          imgData = captureCardDataUrl("image/jpeg", 0.78, 900, 1157);
+        }
+        await window.toy.sharePicture({ base64Data: imgData });
+        notice("已拉起 B站图片分享面板");
+        return true;
+      }
+      const canShareLink = await window.toy.isSupport("share").catch(() => false);
+      if (canShareLink && typeof window.toy.share === "function") {
+        await window.toy.share({ path: "index.html" });
+        notice("已拉起 B站分享面板");
+        return true;
+      }
+    }
+    return false;
+  } catch (err) {
+    console.warn("Toy share error:", err);
+    return false;
   }
 }
 

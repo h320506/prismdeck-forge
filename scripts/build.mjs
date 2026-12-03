@@ -30,5 +30,8 @@ for (const file of [
 ]) {
   await cp(path.join(projectRoot, file), path.join(dist, file));
 }
-await cp(path.join(projectRoot, "assets"), path.join(dist, "assets"), { recursive: true });
+await cp(path.join(projectRoot, "assets"), path.join(dist, "assets"), {
+  recursive: true,
+  filter: (src) => !src.endsWith(".orig.png")
+});
 console.log("Static site assembled in " + dist);
